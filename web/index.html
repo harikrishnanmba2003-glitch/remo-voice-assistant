@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Remo · Voice Assistant</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D9488'/%3E%3Cpath d='M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Icon sprite (Lucide-style, 1.75px stroke) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m5 12 14-7-4 14-3-6-7-1Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><path d="M3 12h2M19 12h2M8 12h.01M12 12h.01M16 12h.01"/><path d="M5 8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 11v2"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="m9 18 6-12M5 8l-3 4 3 4M19 8l3 4-3 4"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
+  </svg>
+
+  <a class="skip" href="#composer-input">Skip to message box</a>
+
+  <div class="shell">
+    <!-- Sidebar: system info + settings -->
+    <aside class="sidebar" id="sidebar" aria-label="Settings">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span class="logo" aria-hidden="true"><svg><use href="#i-wave"/></svg></span>
+          <span class="brand-text"><span class="brand-name">Remo</span><span class="brand-sub">Voice assistant</span></span>
+        </div>
+        <button class="icon-btn only-mobile" id="close-sidebar" aria-label="Close settings">
+          <svg aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+
+      <button class="btn btn-secondary btn-block" id="new-chat">
+        <svg aria-hidden="true"><use href="#i-plus"/></svg>
+        New conversation
+      </button>
+
+      <section class="panel" aria-labelledby="sys-title">
+        <h2 class="panel-title" id="sys-title">System</h2>
+        <dl class="facts">
+          <div><dt><svg aria-hidden="true"><use href="#i-cpu"/></svg>Language model</dt><dd id="fact-model">…</dd></div>
+          <div><dt><svg aria-hidden="true"><use href="#i-wave"/></svg>Speech to text</dt><dd id="fact-stt">…</dd></div>
+          <div><dt><svg aria-hidden="true"><use href="#i-lock"/></svg>Privacy</dt><dd>On this Mac</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" aria-labelledby="voice-title">
+        <h2 class="panel-title" id="voice-title">Voice</h2>
+        <div class="field">
+          <label for="voice-select">Speaking voice (all)</label>
+          <select id="voice-select"></select>
+        </div>
+        <div class="field">
+          <div class="field-row">
+            <label for="rate">Speaking speed</label>
+            <output id="rate-out" for="rate">1.1×</output>
+          </div>
+          <input type="range" id="rate" min="0.8" max="1.6" step="0.1" value="1.1">
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="speak-replies" checked>
+          <span class="track" aria-hidden="true"></span>
+          <span class="switch-text">Read replies aloud</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="hands-free">
+          <span class="track" aria-hidden="true"></span>
+          <span class="switch-text">Hands-free conversation</span>
+        </label>
+        <label class="switch switch-hint">
+          <input type="checkbox" id="barge-in" aria-describedby="barge-hint">
+          <span class="track" aria-hidden="true"></span>
+          <span class="switch-text">Interrupt by talking
+            <small id="barge-hint">Use headphones, or Remo may hear itself</small>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="auto-stop" checked>
+          <span class="track" aria-hidden="true"></span>
+          <span class="switch-text">Stop listening when I pause</span>
+        </label>
+      </section>
+
+      <section class="panel" aria-labelledby="cmd-title">
+        <h2 class="panel-title" id="cmd-title">Voice commands</h2>
+        <ul class="commands">
+          <li><q>Man's voice / Woman's voice</q><span>Switch voice type</span></li>
+          <li><q>Change voice</q><span>Try the next voice</span></li>
+          <li><q>Hands free on</q><span>Keep listening after each reply</span></li>
+          <li><q>Stop</q><span>Stop talking or listening</span></li>
+          <li><q>(just start talking)</q><span>Interrupts Remo when "Interrupt by talking" is on</span></li>
+          <li><q>Repeat that</q><span>Say the last answer again</span></li>
+          <li><q>New conversation</q><span>Start over</span></li>
+          <li><q>Speak faster / slower</q><span>Change speed</span></li>
+          <li><q>Mute / Unmute</q><span>Turn spoken replies off or on</span></li>
+          <li><q>Open / close settings</q><span>Show this panel</span></li>
+          <li><q>Goodbye</q><span>End hands-free mode</span></li>
+          <li><q>Summarize example dot com</q><span>Read a web page and sum it up</span></li>
+          <li><q>What can you do?</q><span>Hear this list</span></li>
+        </ul>
+      </section>
+
+      <p class="sidebar-foot">Press <kbd>Space</kbd> to talk · <kbd>Esc</kbd> to stop</p>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+
+    <!-- Main conversation -->
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn only-mobile" id="open-sidebar" aria-label="Open settings" aria-controls="sidebar" aria-expanded="false">
+          <svg aria-hidden="true"><use href="#i-sliders"/></svg>
+        </button>
+        <h1 class="title">Conversation with <span class="ai-name">Remo</span></h1>
+
+        <nav class="menubar" aria-label="Voice">
+          <div class="segmented" role="radiogroup" aria-label="Voice type">
+            <button type="button" role="radio" aria-checked="true" data-gender="female">Woman</button>
+            <button type="button" role="radio" aria-checked="false" data-gender="male">Man</button>
+          </div>
+          <div class="menu-wrap">
+            <button type="button" class="menu-btn" id="voice-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="voice-menu">
+              <svg aria-hidden="true"><use href="#i-volume"/></svg>
+              <span class="menu-btn-label" id="voice-menu-label">Voice</span>
+              <svg class="chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </button>
+            <div class="menu" id="voice-menu" role="menu" aria-label="Choose a voice" hidden></div>
+          </div>
+        </nav>
+
+        <div class="status-pill" id="status-pill" data-state="idle" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">Ready</span>
+          <span class="hf" title="Hands-free mode is on">HANDS-FREE</span>
+        </div>
+      </header>
+
+      <main class="thread" id="thread">
+        <div class="thread-inner" id="chat">
+          <section class="welcome" id="empty">
+            <button class="orb" id="orb-btn" aria-label="Talk to Remo">
+              <span class="orb-ring" aria-hidden="true"></span>
+              <svg aria-hidden="true"><use href="#i-mic"/></svg>
+            </button>
+            <h2 class="welcome-title">Hi, I'm <span class="ai-name">Remo</span>. How can I help?</h2>
+            <p class="welcome-sub">Tap the microphone and speak naturally, or paste a link and I'll read the page and summarize it.</p>
+            <div class="suggestions" aria-label="Suggested questions">
+              <button class="chip" data-prompt="Give me a quick tip to focus better while working.">Focus tip</button>
+              <button class="chip" data-prompt="Explain how a neural network learns, in simple words.">Explain neural networks</button>
+              <button class="chip" data-prompt="Suggest a quick, healthy dinner idea.">Dinner idea</button>
+              <button class="chip" data-prompt="Tell me an interesting fact about space.">Space fact</button>
+              <button class="chip" data-fill="Summarize https://">Summarize a web page</button>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <footer class="composer-wrap">
+        <form class="composer" id="type-form" autocomplete="off">
+          <label class="sr-only" for="composer-input">Message</label>
+          <input id="composer-input" type="text" placeholder="Type or tap the mic">
+          <div class="meter" id="meter" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <button type="button" class="mic-btn" id="mic-btn" aria-label="Talk to Remo">
+            <svg class="ico-mic" aria-hidden="true"><use href="#i-mic"/></svg>
+            <svg class="ico-stop" aria-hidden="true"><use href="#i-stop"/></svg>
+          </button>
+          <button type="submit" class="send-btn" id="send-btn" aria-label="Send message" disabled>
+            <svg aria-hidden="true"><use href="#i-send"/></svg>
+          </button>
+        </form>
+        <p class="composer-note"><span class="ai-name">Remo</span> runs on a local model and can make mistakes.</p>
+      </footer>
+    </div>
+  </div>
+
+  <template id="msg-template">
+    <article class="msg">
+      <div class="avatar" aria-hidden="true"><svg><use href="#i-bot"/></svg></div>
+      <div class="msg-body">
+        <div class="msg-meta"><span class="msg-who"></span><time class="msg-time"></time></div>
+        <div class="msg-text"></div>
+        <div class="msg-actions">
+          <button class="text-btn replay" hidden>
+            <svg aria-hidden="true"><use href="#i-volume"/></svg>Play again
+          </button>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

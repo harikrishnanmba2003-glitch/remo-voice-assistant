@@ -1,0 +1,7 @@
+python-dotenv
+faster-whisper
+sounddevice
+numpy
+fastapi
+uvicorn[standard]
+trafilatura
