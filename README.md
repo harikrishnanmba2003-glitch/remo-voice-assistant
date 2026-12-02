@@ -48,6 +48,18 @@ hears Remo's own voice and it interrupts itself.
 - `server.py`: web server (speech-to-text + talks to Ollama)
 - `web/`: the page (`index.html`, `style.css`, `app.js`)
 
+## Clap to open Remo
+
+```bash
+.venv/bin/python clap_launcher.py
+```
+
+Leave it running, then clap twice to open Remo in your browser (it starts the
+server first if it isn't running). Options: `--claps 1` for a single clap,
+`--sensitivity 1.5` for soft claps or `0.7` if it triggers by mistake, and
+`--calibrate` to see how loud your claps are. It ignores talking and music: a
+clap has to be short, sharp, hiss-like and come out of a quiet moment.
+
 ## Terminal version
 
 
