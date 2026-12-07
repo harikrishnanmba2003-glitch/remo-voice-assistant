@@ -14,6 +14,7 @@ import os
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 # FLUX.2 Klein 4B, 6-bit: 6.6 GB, close to full quality. Smaller/faster: ...-mflux-q4 (4.6 GB).
@@ -28,7 +29,10 @@ class ImageMaker:
         self.repo = repo
         self.name = repo.split("/")[-1]
         self._model = None
-        self._lock = threading.Lock()          # one picture at a time
+        # MLX ties its compute streams to the thread that loaded the model, so ALL model
+        # work (load, draw, free) runs on this one long-lived thread. It also means one
+        # picture at a time; later requests wait their turn.
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-maker")
         self._timer: threading.Timer | None = None
 
     def installed(self) -> bool:
@@ -53,45 +57,47 @@ class ImageMaker:
         return self._model
 
     def _unload(self):
-        with self._lock:
-            if self._model is not None:
-                import gc
+        if self._model is not None:
+            import gc
 
-                import mlx.core as mx
+            import mlx.core as mx
 
-                self._model = None
-                gc.collect()
-                mx.clear_cache()
+            self._model = None
+            gc.collect()
+            mx.clear_cache()
 
     def generate(self, prompt: str, width: int, height: int,
                  on_progress: Callable[[float, str], None] | None = None,
                  seed: int | None = None):
-        """Returns (PIL image, seed). on_progress(fraction, label) is called along the way."""
+        """Returns (PIL image, seed). on_progress(fraction, label) is called along the way.
+        Safe to call from any thread: the work itself runs on the image-maker thread."""
+        return self._worker.submit(self._generate, prompt, width, height, on_progress, seed).result()
+
+    def _generate(self, prompt, width, height, on_progress, seed):
         report = on_progress or (lambda *_: None)
-        with self._lock:
-            if self._timer:
-                self._timer.cancel()
-            if self._model is None:
-                report(0.02, "Loading the picture model…")
-            model = self._load()
+        if self._timer:
+            self._timer.cancel()
+        if self._model is None:
+            report(0.02, "Loading the picture model…")
+        model = self._load()
 
-            class Progress:
-                def call_in_loop(self, t, seed, prompt, latents, config, time_steps, **_):
-                    report(0.1 + 0.8 * (t + 1) / config.num_inference_steps,
-                           f"Step {t + 1} of {config.num_inference_steps}")
+        class Progress:
+            def call_in_loop(self, t, seed, prompt, latents, config, time_steps, **_):
+                report(0.1 + 0.8 * (t + 1) / config.num_inference_steps,
+                       f"Step {t + 1} of {config.num_inference_steps}")
 
-            progress = Progress()
-            model.callbacks.register(progress)
-            seed = seed if seed is not None else random.randint(0, 2**31 - 1)
-            try:
-                report(0.08, "Drawing…")
-                started = time.time()
-                result = model.generate_image(seed=seed, prompt=prompt, num_inference_steps=STEPS,
-                                              width=width, height=height)
-                report(1.0, f"Done in {time.time() - started:.0f} s")
-            finally:
-                model.callbacks.in_loop.remove(progress)
-                self._timer = threading.Timer(UNLOAD_AFTER, self._unload)
-                self._timer.daemon = True
-                self._timer.start()
+        progress = Progress()
+        model.callbacks.register(progress)
+        seed = seed if seed is not None else random.randint(0, 2**31 - 1)
+        try:
+            report(0.08, "Drawing…")
+            started = time.time()
+            result = model.generate_image(seed=seed, prompt=prompt, num_inference_steps=STEPS,
+                                          width=width, height=height)
+            report(1.0, f"Done in {time.time() - started:.0f} s")
+        finally:
+            model.callbacks.in_loop.remove(progress)
+            self._timer = threading.Timer(UNLOAD_AFTER, lambda: self._worker.submit(self._unload))
+            self._timer.daemon = True
+            self._timer.start()
         return result.image, seed
