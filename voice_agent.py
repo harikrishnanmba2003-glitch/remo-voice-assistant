@@ -143,6 +143,30 @@ class OllamaError(Exception):
     pass
 
 
+_capabilities: dict[str, list[str]] = {}
+
+
+def model_capabilities(model: str) -> list[str]:
+    """What an Ollama model can do, e.g. ["completion", "vision", "thinking"]. [] if unknown."""
+    if model not in _capabilities:
+        try:
+            req = urllib.request.Request(OLLAMA_URL + "/api/show", data=json.dumps({"model": model}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                _capabilities[model] = json.load(r).get("capabilities", [])
+        except Exception:
+            return []                    # not installed or Ollama not running: ask again next time
+    return _capabilities[model]
+
+
+def without_thinking(body: dict) -> dict:
+    """Models like Qwen3 "think" silently before answering, which makes spoken replies
+    start much later. Turn that off for the models that support it."""
+    if "thinking" in model_capabilities(body.get("model", MODEL)):
+        body["think"] = False
+    return body
+
+
 class Brain:
     """Keeps the conversation and streams the model's replies."""
 
@@ -160,7 +184,8 @@ class Brain:
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")
             if e.code == 404:
-                raise OllamaError(f"Ollama has no model '{MODEL}'. Run `ollama list` and set OLLAMA_MODEL=... in .env.")
+                raise OllamaError(f"Ollama has no model '{body.get('model', MODEL)}'. Run `ollama list` "
+                                  "and set OLLAMA_MODEL=... in .env.")
             raise OllamaError(f"Ollama error {e.code}: {detail}")
         except urllib.error.URLError:
             raise OllamaError(f"Can't reach Ollama at {OLLAMA_URL}. Open the Ollama app (or run `ollama serve`) and try again.")
@@ -177,13 +202,13 @@ class Brain:
         buffer = ""
         full_text = ""
         spoke_first = False
-        body = {
+        body = without_thinking({
             "model": MODEL,
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + self.messages,
             "stream": True,
             "keep_alive": KEEP_ALIVE,
             "options": {"num_ctx": NUM_CTX, "num_predict": MAX_REPLY_TOKENS},
-        }
+        })
         with self._post("/api/chat", body) as stream:
             for line in stream:
                 if not line.strip():

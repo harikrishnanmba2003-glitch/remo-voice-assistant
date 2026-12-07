@@ -1,6 +1,6 @@
 # Basic voice agent
 
-Talk into your mic and a local Ollama model (default `hari-assistant`) answers out loud. Everything runs on your Mac: no API key, no internet needed after setup.
+Talk into your mic and a local Ollama model (`qwen3-vl:2b-instruct` by default in `.env`) answers out loud. Everything runs on your Mac: no API key, no internet needed after setup.
 
 - Speech-to-text: faster-whisper, running locally (no key needed)
 - Brain: Ollama on `localhost:11434` (streamed sentence by sentence); change the model with `OLLAMA_MODEL=llama3.2` in `.env`
@@ -34,13 +34,23 @@ a login or JavaScript to show their text can't be read.
 
 Click the picture button next to the message box, paste an image (Cmd+V), or drag
 one onto the window, then press send (you can add a note or just send it). Up to
-four images at a time. Remo reads the text in it out loud. Mention "table" or
-"formula" to have tables or maths read more carefully.
+four images at a time. Ask anything about it ("what's in this photo?"), or send it
+with no note for a short description.
 
-This works with a model that can see images, such as `glm-ocr:bf16`
-(`OLLAMA_MODEL=glm-ocr:bf16` in `.env`). GLM-OCR is very good at reading text but
-weak at normal conversation; a chat model like `llama3.2` answers questions better
-but can't read images.
+Two local models share the work:
+
+- `qwen3-vl:2b-instruct` (1.9 GB) is the main model: it chats and understands pictures.
+  Set `OLLAMA_MODEL=qwen3-vl:2b-instruct` in `.env`.
+- `glm-ocr:bf16` (2.7 GB, optional) reads text exactly. Requests that mention
+  reading, text, a table or a formula go to it. Change it with `OLLAMA_OCR_MODEL`.
+
+```bash
+ollama pull qwen3-vl:2b-instruct
+ollama pull glm-ocr:bf16
+```
+
+Ollama's picture-*creating* models are all larger than 2 GB (the smallest is
+about 5.7 GB), so Remo doesn't draw images.
 
 ### Voice control
 

@@ -280,6 +280,8 @@ fetch("/api/info").then((r) => r.json()).then((info) => {
   }
   $("fact-model").textContent = info.model;
   $("fact-stt").textContent = `Whisper ${info.whisper.replace(".en", "")}`;
+  const seers = [info.vision && "sees images", info.ocr && `reads text with ${info.ocr}`].filter(Boolean);
+  $("fact-images").textContent = seers.length ? seers.join(", ") : "Not supported by this model";
 }).catch(() => {
   $("fact-model").textContent = "Offline";
   setState("error", "Server offline");
@@ -471,7 +473,7 @@ async function ask(userText) {
   if (replyAbort) replyAbort.abort();
   stopSpeaking();
   const userNode = addMessage("user", userText);
-  const turn = { role: "user", content: userText || "Read the text in this image." };
+  const turn = { role: "user", content: userText || "What's in this image?" };
   if (images.length) {
     turn.images = images.map((im) => im.b64);
     showImages(userNode, images);
@@ -490,7 +492,7 @@ async function ask(userText) {
   }
   history.push(turn);
 
-  setState("thinking", images.length ? "Reading image" : undefined);
+  setState("thinking", images.length ? "Looking at image" : undefined);
   const node = addMessage("agent");
   const textEl = node.querySelector(".msg-text");
   textEl.innerHTML = `<span class="typing" aria-label="${aiName} is typing"><i></i><i></i><i></i></span>`;
@@ -554,7 +556,8 @@ async function ask(userText) {
 
 // ---------------------------------------------------------------- images
 // Add an image with the button, by pasting, or by dropping it on the window.
-// The local model is an OCR model: it reads the text, tables and formulas in it.
+// The server sends questions about it to the vision model, and "read the text"
+// requests to the OCR model.
 const MAX_IMAGES = 4;
 const MAX_SIDE = 2000;            // big enough for small print, small enough to send quickly
 const attachBtn = $("attach-btn");

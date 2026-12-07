@@ -34,10 +34,15 @@ from voice_agent import (
     SYSTEM_PROMPT,
     Brain,
     OllamaError,
+    model_capabilities,
+    without_thinking,
 )
 
 WEB_DIR = Path(__file__).parent / "web"
 WHISPER_SIZE = os.getenv("WHISPER_MODEL", "base.en")
+# Images: questions about a picture go to the main model when it can see (e.g. qwen3-vl);
+# "read the text" requests go to a dedicated OCR model when one is installed.
+OCR_MODEL = os.getenv("OLLAMA_OCR_MODEL", "glm-ocr:bf16")
 
 print(f"Loading speech-to-text model '{WHISPER_SIZE}'...")
 whisper = WhisperModel(WHISPER_SIZE, device="cpu", compute_type="int8")
@@ -60,7 +65,9 @@ def index():
 
 @app.get("/api/info")
 def info():
-    return {"name": ASSISTANT_NAME, "model": MODEL, "whisper": WHISPER_SIZE}
+    return {"name": ASSISTANT_NAME, "model": MODEL, "whisper": WHISPER_SIZE,
+            "vision": "vision" in model_capabilities(MODEL),
+            "ocr": OCR_MODEL if "vision" in model_capabilities(OCR_MODEL) else None}
 
 
 @app.post("/api/transcribe")
@@ -172,6 +179,13 @@ def _html_title(html: str) -> str:
 MAX_IMAGES = 4
 MAX_IMAGE_B64 = 12 * 1024 * 1024          # per image, as base64 text (~9 MB file)
 IMAGE_REPLY_TOKENS = 2048                 # a full page of text can be long
+VISION_REPLY_TOKENS = 400
+IMAGE_PROMPT = (
+    "The user may share images. Look at them carefully and answer about what you actually see. "
+    "If asked what is in an image, describe the main things in two to four spoken sentences, "
+    "and mention any important text in it."
+)
+WANTS_OCR = re.compile(r"\b(read|text|transcribe|ocr|copy|type out|written|words?|tables?|formulas?|equations?)\b", re.I)
 
 
 def _clean_images(raw) -> list[str]:
@@ -208,8 +222,8 @@ def _build_messages(raw_messages: list) -> tuple[list, bool]:
     out = []
     for i, m in enumerate(msgs):
         content = str(m.get("content", ""))
-        if m.get("images"):
-            content += "\n\n(I shared an image; its text is in your next reply.)"
+        if m.get("images") and i < len(msgs) - 1:
+            content += "\n\n(I shared an image here.)"
         page = m.get("page")
         if page:
             label = f'{page.get("title", "")} ({page.get("url", "")})'
@@ -234,29 +248,41 @@ async def chat(request: Request):
     if not messages:
         raise HTTPException(400, "No messages")
 
-    # The newest message carries images: read them. The OCR model does this best
-    # on its own, with its task prompt and no system prompt or chat history.
+    # The newest message may carry images.
     last = body.get("messages", [])[-1] if body.get("messages") else {}
     try:
         images = _clean_images(last.get("images")) if last.get("role") == "user" else []
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=422)
 
-    if images:
-        model_messages = [{"role": "user", "content": _image_task(str(last.get("content", ""))),
-                           "images": images}]
+    request_text = str(last.get("content", ""))
+    can_see = "vision" in model_capabilities(MODEL)
+    has_ocr = "vision" in model_capabilities(OCR_MODEL)
+    if images and not can_see and not has_ocr:
+        return JSONResponse({"error": f"The model {MODEL} can't see images. Install one that can, "
+                                      "for example: ollama pull qwen3-vl:2b-instruct"}, status_code=422)
+
+    if images and has_ocr and (WANTS_OCR.search(request_text) or not can_see):
+        # Reading text: the OCR model does this best on its own, with its task
+        # prompt and no system prompt or chat history.
+        model = OCR_MODEL
+        model_messages = [{"role": "user", "content": _image_task(request_text), "images": images}]
         options = {"num_ctx": NUM_CTX, "num_predict": IMAGE_REPLY_TOKENS}
     else:
-        system = SYSTEM_PROMPT + ("\n\n" + PAGE_PROMPT if has_page else "")
+        model = MODEL
+        system = SYSTEM_PROMPT + ("\n\n" + PAGE_PROMPT if has_page else "") + ("\n\n" + IMAGE_PROMPT if images else "")
+        if images:
+            messages[-1]["images"] = images
         model_messages = [{"role": "system", "content": system}] + messages
-        options = {"num_ctx": NUM_CTX, "num_predict": MAX_REPLY_TOKENS * (2 if has_page else 1)}
-    payload = {
-        "model": MODEL,
+        tokens = VISION_REPLY_TOKENS if images else MAX_REPLY_TOKENS * (2 if has_page else 1)
+        options = {"num_ctx": NUM_CTX, "num_predict": tokens}
+    payload = without_thinking({
+        "model": model,
         "messages": model_messages,
         "stream": True,
         "keep_alive": KEEP_ALIVE,
         "options": options,
-    }
+    })
     try:
         stream = ollama._post("/api/chat", payload)
     except OllamaError as e:
