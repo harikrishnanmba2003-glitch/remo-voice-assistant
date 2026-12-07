@@ -5,3 +5,4 @@ numpy
 fastapi
 uvicorn[standard]
 trafilatura
+mflux==0.24.0

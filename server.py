@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from faster_whisper import WhisperModel
 import trafilatura
 
+from image_maker import ImageMaker
 from voice_agent import (
     ASSISTANT_NAME,
     KEEP_ALIVE,
@@ -43,6 +46,11 @@ WHISPER_SIZE = os.getenv("WHISPER_MODEL", "base.en")
 # Images: questions about a picture go to the main model when it can see (e.g. qwen3-vl);
 # "read the text" requests go to a dedicated OCR model when one is installed.
 OCR_MODEL = os.getenv("OLLAMA_OCR_MODEL", "glm-ocr:bf16")
+# Creating pictures: FLUX.2 Klein through mflux (see image_maker.py).
+IMAGE_SIZE = int(os.getenv("IMAGE_SIZE", "768"))
+painter = ImageMaker()
+GENERATED_DIR = Path(__file__).parent / "generated"
+GENERATED_DIR.mkdir(exist_ok=True)
 
 print(f"Loading speech-to-text model '{WHISPER_SIZE}'...")
 whisper = WhisperModel(WHISPER_SIZE, device="cpu", compute_type="int8")
@@ -56,6 +64,7 @@ except OllamaError as e:
 
 app = FastAPI(title=f"{ASSISTANT_NAME} voice assistant")
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+app.mount("/generated", StaticFiles(directory=GENERATED_DIR), name="generated")
 
 
 @app.get("/")
@@ -67,7 +76,8 @@ def index():
 def info():
     return {"name": ASSISTANT_NAME, "model": MODEL, "whisper": WHISPER_SIZE,
             "vision": "vision" in model_capabilities(MODEL),
-            "ocr": OCR_MODEL if "vision" in model_capabilities(OCR_MODEL) else None}
+            "ocr": OCR_MODEL if "vision" in model_capabilities(OCR_MODEL) else None,
+            "imagine": painter.name if painter.installed() else None}
 
 
 @app.post("/api/transcribe")
@@ -304,6 +314,58 @@ async def chat(request: Request):
                     return
 
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
+
+
+# ------------------------------------------------------------------ creating pictures
+_POLITE = re.compile(r"^(?:(?:hey|ok|okay)\s+)?(?:remo[,\s]+)?(?:(?:can|could|would) you\s+|please\s+|i want you to\s+|i'd like you to\s+)*", re.I)
+
+
+_DRAW = re.compile(r"^(?:draw|paint|sketch|illustrate|imagine|create|make|generate|design|render|show)\s+(?:me\s+)?"
+                   r"(?:(?:a|an)\s+(?=(?:picture|image|photo|drawing|painting|illustration|sketch)\s+of\b))?"
+                   r"(?:(?:picture|image|photo|drawing|painting|illustration|sketch)\s+of\s+)?", re.I)
+
+
+def _image_prompt(text: str) -> str:
+    """'Remo, can you draw me a picture of a red fox' -> 'a red fox'."""
+    cleaned = _DRAW.sub("", _POLITE.sub("", text.strip())).rstrip("?.! ")
+    return cleaned if len(cleaned) >= 3 else text.strip()
+
+
+@app.post("/api/imagine")
+def imagine(body: dict):
+    """Body: {"prompt": "..."}. Streams NDJSON: {"progress", "label"} lines, then
+    {"url", "prompt", "width", "height"} (or {"error"})."""
+    prompt = _image_prompt(str(body.get("prompt", "")))[:1000]
+    if len(prompt) < 3:
+        return JSONResponse({"error": "Tell me what to draw."}, status_code=422)
+    if not painter.installed():
+        return JSONResponse({"error": f"The picture model isn't downloaded. Run: "
+                                      f".venv/bin/hf download {painter.repo}"}, status_code=422)
+    size = IMAGE_SIZE
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            image, seed = painter.generate(
+                prompt, size, size, on_progress=lambda f, label: events.put({"progress": f, "label": label}))
+            slug = re.sub(r"[^a-z0-9]+", "-", prompt.lower()).strip("-")[:40] or "picture"
+            name = f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.png"
+            image.save(GENERATED_DIR / name)
+            events.put({"url": f"/generated/{name}", "prompt": prompt, "width": size,
+                        "height": size, "seed": seed})
+        except Exception as e:  # out of memory, broken download...
+            events.put({"error": f"I couldn't create the picture ({e})."})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def stream():
+        while True:
+            event = events.get()
+            yield json.dumps(event) + "\n"
+            if "url" in event or "error" in event:
+                return
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
 if __name__ == "__main__":

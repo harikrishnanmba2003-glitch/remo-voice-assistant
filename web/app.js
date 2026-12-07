@@ -30,7 +30,8 @@ let recorder = null;           // active recording session
 let replyAbort = null;         // AbortController for the streaming reply
 let turnDone = false;          // a reply (or command answer) just finished
 let lastReply = "";            // for "repeat that"
-let aiName = "Remo";           // replaced by the server's ASSISTANT_NAME
+let aiName = "Remo";
+let imageModel = null;          // picture-creating model, if the server has one           // replaced by the server's ASSISTANT_NAME
 
 // ---------------------------------------------------------------- settings
 const settings = {
@@ -282,6 +283,9 @@ fetch("/api/info").then((r) => r.json()).then((info) => {
   $("fact-stt").textContent = `Whisper ${info.whisper.replace(".en", "")}`;
   const seers = [info.vision && "sees images", info.ocr && `reads text with ${info.ocr}`].filter(Boolean);
   $("fact-images").textContent = seers.length ? seers.join(", ") : "Not supported by this model";
+  imageModel = info.imagine || null;
+  $("fact-draw").textContent = imageModel || "Not installed";
+  document.querySelector(".chip[data-draw]").hidden = !imageModel;
 }).catch(() => {
   $("fact-model").textContent = "Offline";
   setState("error", "Server offline");
@@ -473,6 +477,7 @@ async function ask(userText) {
   if (replyAbort) replyAbort.abort();
   stopSpeaking();
   const userNode = addMessage("user", userText);
+  if (!images.length && imageModel && wantsPicture(userText)) return createPicture(userText);
   const turn = { role: "user", content: userText || "What's in this image?" };
   if (images.length) {
     turn.images = images.map((im) => im.b64);
@@ -669,6 +674,91 @@ window.addEventListener("drop", (e) => {
   dropEl.hidden = true;
   addImages(e.dataTransfer.files);
 });
+
+// ---------------------------------------------------------------- creating pictures
+// "Draw a cat on the moon", "create an image of...", "generate a logo for..."
+const DRAW_VERBS = "draw|paint|sketch|illustrate|imagine|create|make|generate|design|render|show me";
+const DRAW_NOUNS = "image|picture|photo|photograph|drawing|painting|illustration|sketch|logo|icon|poster|wallpaper|art|artwork|portrait|scene|cartoon|banner";
+const DRAW_RE = new RegExp(`^(?:(?:hey|ok|okay)\\s+)?(?:remo[,\\s]+)?(?:(?:can|could|would) you\\s+|please\\s+|i want you to\\s+|i'd like you to\\s+)*` +
+  `(?:(?:draw|paint|sketch|illustrate)\\b|(?:${DRAW_VERBS})\\s+(?:me\\s+)?(?:a|an|the|some|my|one|two|three)?\\s*(?:(?!of\\b)\\w+\\s+){0,3}(?:${DRAW_NOUNS})s?\\b)`, "i");
+const wantsPicture = (text) => DRAW_RE.test(text.trim());
+
+async function createPicture(userText) {
+  if (replyAbort) replyAbort.abort();
+  stopSpeaking();
+  history.push({ role: "user", content: userText });
+  setState("thinking", "Creating picture");
+  const node = addMessage("agent");
+  const textEl = node.querySelector(".msg-text");
+  textEl.textContent = "Creating your picture…";
+  const card = document.createElement("div");
+  card.className = "gen-card loading";
+  card.innerHTML = `<div class="gen-progress"><span></span></div><span class="gen-meta">Starting…</span>`;
+  node.querySelector(".msg-body").insertBefore(card, node.querySelector(".msg-actions") || null);
+  scrollDown();
+
+  const controller = new AbortController();
+  replyAbort = controller;
+  const started = performance.now();
+  try {
+    const res = await fetch("/api/imagine", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: userText }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Server error ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "", result = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.error) throw new Error(ev.error);
+        if (ev.progress != null) {
+          card.querySelector(".gen-progress span").style.width = `${Math.round(ev.progress * 100)}%`;
+          card.querySelector(".gen-meta").textContent = ev.label || `${Math.round(ev.progress * 100)}%`;
+        }
+        if (ev.url) result = ev;
+      }
+    }
+    if (!result) throw new Error("The model finished without a picture.");
+    const secs = ((performance.now() - started) / 1000).toFixed(0);
+    card.className = "gen-card";
+    card.innerHTML = `<a class="gen-image" target="_blank" rel="noopener"><img alt=""></a>
+      <div class="gen-foot"><span class="gen-meta"></span><a class="text-btn gen-save" download>Download</a></div>`;
+    card.querySelector(".gen-image").href = result.url;
+    card.querySelector("img").src = result.url;
+    card.querySelector("img").alt = result.prompt;
+    card.querySelector(".gen-meta").textContent = `${result.width}×${result.height} · ${secs} s · ${imageModel}`;
+    card.querySelector(".gen-save").href = result.url;
+    card.querySelector("img").onload = scrollDown;
+    textEl.textContent = "Here's your picture.";
+    history.push({ role: "assistant", content: `(I created a picture for: ${result.prompt})` });
+    say("Here's your picture.");
+  } catch (err) {
+    history.pop();
+    card.remove();
+    if (err.name === "AbortError") { textEl.textContent = "Stopped."; return; }
+    node.classList.add("error");
+    textEl.textContent = /fetch|network/i.test(err.message) ? "Can't reach the server." : err.message;
+    setState("error", "Couldn't create picture");
+    say("Sorry, I couldn't create that picture.");
+  } finally {
+    if (replyAbort === controller) replyAbort = null;
+    if (state === "thinking") setState("idle");
+  }
+}
 
 // ---------------------------------------------------------------- links
 // Finds a web address in typed or spoken text. Speech-to-text often writes
@@ -1088,6 +1178,7 @@ orbBtn.onclick = toggleMic;
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.onclick = () => {
     if ("image" in chip.dataset) { imageInput.click(); return; }
+    if ("draw" in chip.dataset) { input.value = "Draw a picture of "; sendBtn.disabled = false; input.focus(); return; }
     if (chip.dataset.fill) {          // e.g. "Summarize https://" — let the user finish it
       input.value = chip.dataset.fill;
       sendBtn.disabled = false;

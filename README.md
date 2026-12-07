@@ -49,8 +49,26 @@ ollama pull qwen3-vl:2b-instruct
 ollama pull glm-ocr:bf16
 ```
 
-Ollama's picture-*creating* models are all larger than 2 GB (the smallest is
-about 5.7 GB), so Remo doesn't draw images.
+### Create a picture
+
+Type or say "draw a lighthouse at sunset", "create an image of a cat in space" or
+"design a logo for a coffee shop". Remo makes a 768×768 picture on your Mac and
+shows it with a Download button. Every picture is also saved in the `generated/`
+folder.
+
+This uses **FLUX.2 Klein 4B** (6-bit, 6.6 GB) through
+[mflux](https://github.com/filipstrand/mflux), which runs it natively on Apple
+Silicon. Ollama removed image generation in 2026, so the model runs inside the
+Remo server instead. One-time setup:
+
+```bash
+.venv/bin/hf download mflux-community/flux2-klein-4b-mflux-q6
+```
+
+The model loads on the first picture and is freed after 10 idle minutes. Settings
+in `.env`: `IMAGE_SIZE` (default 768; 1024 is sharper but slower), `IMAGE_MODEL`
+(e.g. `mflux-community/flux2-klein-4b-mflux-q4`, 4.6 GB and a bit faster) and
+`IMAGE_UNLOAD_MINUTES`.
 
 ### Voice control
 

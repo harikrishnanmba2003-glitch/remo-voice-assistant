@@ -412,6 +412,26 @@ input[type=range] { width: 100%; accent-color: var(--primary); cursor: pointer; 
 .msg-images a { display: block; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border-strong); }
 .msg-images img { display: block; max-width: 220px; max-height: 180px; object-fit: cover; }
 
+.gen-card {
+  margin-top: 10px; width: min(420px, 100%); border-radius: var(--r-lg); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm);
+}
+.gen-card.loading { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.gen-card.loading::before {
+  content: ""; display: block; aspect-ratio: 1; border-radius: var(--r-md);
+  background: linear-gradient(110deg, var(--surface-2) 30%, var(--border) 50%, var(--surface-2) 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer { to { background-position: -150% 0; } }
+.gen-progress { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.gen-progress span { display: block; height: 100%; width: 0; background: var(--primary); transition: width .3s; }
+.gen-image { display: block; }
+.gen-image img { display: block; width: 100%; height: auto; }
+.gen-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px 6px 14px; }
+.gen-meta { font-size: 12px; color: var(--text-3); }
+.gen-save { margin-left: 0; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .gen-card.loading::before { animation: none; } }
+
 .drop-overlay {
   position: absolute; inset: 12px; z-index: 30; display: grid; place-items: center; pointer-events: none;
   border: 2px dashed var(--primary); border-radius: var(--r-lg); background: color-mix(in srgb, var(--primary-soft) 85%, transparent);
