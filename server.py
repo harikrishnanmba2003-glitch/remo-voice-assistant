@@ -168,14 +168,48 @@ def _html_title(html: str) -> str:
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
 
 
+# ------------------------------------------------------------------ images
+MAX_IMAGES = 4
+MAX_IMAGE_B64 = 12 * 1024 * 1024          # per image, as base64 text (~9 MB file)
+IMAGE_REPLY_TOKENS = 2048                 # a full page of text can be long
+
+
+def _clean_images(raw) -> list[str]:
+    """Base64 images from the browser (a "data:" prefix is allowed). Raises ValueError."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[:MAX_IMAGES]:
+        b64 = str(item).split(",", 1)[1] if str(item).startswith("data:") else str(item)
+        if len(b64) > MAX_IMAGE_B64:
+            raise ValueError("That image is too large. Try one under 9 MB.")
+        if not re.fullmatch(r"[A-Za-z0-9+/=\s]+", b64):
+            raise ValueError("That image couldn't be read.")
+        out.append(b64)
+    return out
+
+
+def _image_task(request: str) -> str:
+    """The model is an OCR model: it follows these fixed task prompts best."""
+    r = request.lower()
+    if re.search(r"\btables?\b|spreadsheet|rows?|columns?", r):
+        return "Table Recognition:"
+    if re.search(r"formula|equation|math|latex", r):
+        return "Formula Recognition:"
+    return "Text Recognition:"
+
+
 def _build_messages(raw_messages: list) -> tuple[list, bool]:
     """Turn the browser's history into model messages. Only the newest shared page
-    keeps its full text; older ones are reduced to a one-line mention."""
+    keeps its full text; older ones are reduced to a one-line mention. Images are
+    handled separately (see chat()), so older ones become a one-line mention too."""
     msgs = [m for m in raw_messages if m.get("role") in {"user", "assistant"}][-30:]
     last_page = max((i for i, m in enumerate(msgs) if m.get("page")), default=None)
     out = []
     for i, m in enumerate(msgs):
         content = str(m.get("content", ""))
+        if m.get("images"):
+            content += "\n\n(I shared an image; its text is in your next reply.)"
         page = m.get("page")
         if page:
             label = f'{page.get("title", "")} ({page.get("url", "")})'
@@ -200,11 +234,25 @@ async def chat(request: Request):
     if not messages:
         raise HTTPException(400, "No messages")
 
-    system = SYSTEM_PROMPT + ("\n\n" + PAGE_PROMPT if has_page else "")
-    options = {"num_ctx": NUM_CTX, "num_predict": MAX_REPLY_TOKENS * (2 if has_page else 1)}
+    # The newest message carries images: read them. The OCR model does this best
+    # on its own, with its task prompt and no system prompt or chat history.
+    last = body.get("messages", [])[-1] if body.get("messages") else {}
+    try:
+        images = _clean_images(last.get("images")) if last.get("role") == "user" else []
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=422)
+
+    if images:
+        model_messages = [{"role": "user", "content": _image_task(str(last.get("content", ""))),
+                           "images": images}]
+        options = {"num_ctx": NUM_CTX, "num_predict": IMAGE_REPLY_TOKENS}
+    else:
+        system = SYSTEM_PROMPT + ("\n\n" + PAGE_PROMPT if has_page else "")
+        model_messages = [{"role": "system", "content": system}] + messages
+        options = {"num_ctx": NUM_CTX, "num_predict": MAX_REPLY_TOKENS * (2 if has_page else 1)}
     payload = {
         "model": MODEL,
-        "messages": [{"role": "system", "content": system}] + messages,
+        "messages": model_messages,
         "stream": True,
         "keep_alive": KEEP_ALIVE,
         "options": options,

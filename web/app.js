@@ -324,7 +324,7 @@ function setState(next, text) {
   orbBtn.setAttribute("aria-label", label);
   input.placeholder = listening
     ? (settings.autoStop ? "Listening… I'll stop when you pause" : "Listening… tap stop when you're done")
-    : "Type or tap the mic";
+    : "Type, tap the mic, or add an image";
   updateMonitor();
 }
 
@@ -466,11 +466,17 @@ function stopEverything() {
 
 async function ask(userText) {
   userText = userText.trim();
-  if (!userText) return;
+  const images = takePendingImages();
+  if (!userText && !images.length) return;
   if (replyAbort) replyAbort.abort();
   stopSpeaking();
   const userNode = addMessage("user", userText);
-  const turn = { role: "user", content: userText };
+  const turn = { role: "user", content: userText || "Read the text in this image." };
+  if (images.length) {
+    turn.images = images.map((im) => im.b64);
+    showImages(userNode, images);
+    if (!userText) userNode.querySelector(".msg-text").hidden = true;
+  }
 
   // A link in the message? Read the page first, then ask about it.
   const url = findUrl(userText);
@@ -484,7 +490,7 @@ async function ask(userText) {
   }
   history.push(turn);
 
-  setState("thinking");
+  setState("thinking", images.length ? "Reading image" : undefined);
   const node = addMessage("agent");
   const textEl = node.querySelector(".msg-text");
   textEl.innerHTML = `<span class="typing" aria-label="${aiName} is typing"><i></i><i></i><i></i></span>`;
@@ -498,7 +504,9 @@ async function ask(userText) {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history }),
+      // Only the newest turn carries its images; older ones are just mentioned.
+      body: JSON.stringify({ messages: history.map((m, i) =>
+        m.images && i < history.length - 1 ? { ...m, images: m.images.length } : m) }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -543,6 +551,121 @@ async function ask(userText) {
     if (!controller.signal.aborted) { turnDone = true; maybeAutoListen(); }
   }
 }
+
+// ---------------------------------------------------------------- images
+// Add an image with the button, by pasting, or by dropping it on the window.
+// The local model is an OCR model: it reads the text, tables and formulas in it.
+const MAX_IMAGES = 4;
+const MAX_SIDE = 2000;            // big enough for small print, small enough to send quickly
+const attachBtn = $("attach-btn");
+const imageInput = $("image-input");
+const trayEl = $("attach-tray");
+const dropEl = $("drop-overlay");
+let pendingImages = [];          // [{url, b64, name}] waiting to be sent
+
+function takePendingImages() {
+  const out = pendingImages;
+  pendingImages = [];
+  renderTray();
+  return out;
+}
+
+// Shrink very large photos and convert to JPEG (on white, so transparent PNGs stay readable).
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const src = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(src);
+      const url = canvas.toDataURL("image/jpeg", 0.92);
+      resolve({ url, b64: url.split(",")[1], name: file.name || "image" });
+    };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error("unsupported")); };
+    img.src = src;
+  });
+}
+
+async function addImages(files) {
+  const list = [...files].filter((f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name));
+  if (!list.length) return;
+  for (const file of list) {
+    if (pendingImages.length >= MAX_IMAGES) { notice(`You can add up to ${MAX_IMAGES} images at a time.`); break; }
+    try {
+      pendingImages.push(await loadImage(file));
+    } catch {
+      notice(`I can't open "${file.name}". Try a PNG or JPEG image.`);
+    }
+  }
+  renderTray();
+  input.focus();
+}
+
+function renderTray() {
+  trayEl.replaceChildren();
+  pendingImages.forEach((im, i) => {
+    const item = document.createElement("div");
+    item.className = "attach-item";
+    const img = document.createElement("img");
+    img.src = im.url;
+    img.alt = im.name;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.setAttribute("aria-label", `Remove ${im.name}`);
+    rm.innerHTML = '<svg aria-hidden="true"><use href="#i-x"/></svg>';
+    rm.onclick = () => { pendingImages.splice(i, 1); renderTray(); };
+    item.append(img, rm);
+    trayEl.appendChild(item);
+  });
+  trayEl.hidden = !pendingImages.length;
+  sendBtn.disabled = !input.value.trim() && !pendingImages.length;
+}
+
+function showImages(node, images) {
+  const wrap = document.createElement("div");
+  wrap.className = "msg-images";
+  for (const im of images) {
+    const a = document.createElement("a");
+    a.href = im.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    const img = document.createElement("img");
+    img.src = im.url;
+    img.alt = im.name;
+    a.appendChild(img);
+    wrap.appendChild(a);
+  }
+  node.querySelector(".msg-body").appendChild(wrap);
+  scrollDown();
+}
+
+attachBtn.onclick = () => imageInput.click();
+imageInput.onchange = () => { addImages(imageInput.files); imageInput.value = ""; };
+
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); addImages(files); }
+});
+
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+window.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; dropEl.hidden = false; } });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; dropEl.hidden = true; } });
+window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+window.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  dropEl.hidden = true;
+  addImages(e.dataTransfer.files);
+});
 
 // ---------------------------------------------------------------- links
 // Finds a web address in typed or spoken text. Speech-to-text often writes
@@ -942,6 +1065,8 @@ function resetConversation() {
   stopSpeaking();
   history.length = 0;
   lastReply = "";
+  pendingImages = [];
+  renderTray();
   chatEl.querySelectorAll(".msg, .msg-notice").forEach((m) => m.remove());
   emptyEl.hidden = false;
 }
@@ -959,6 +1084,7 @@ orbBtn.onclick = toggleMic;
 
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.onclick = () => {
+    if ("image" in chip.dataset) { imageInput.click(); return; }
     if (chip.dataset.fill) {          // e.g. "Summarize https://" — let the user finish it
       input.value = chip.dataset.fill;
       sendBtn.disabled = false;
@@ -969,14 +1095,14 @@ document.querySelectorAll(".chip").forEach((chip) => {
   };
 });
 
-input.addEventListener("input", () => { sendBtn.disabled = !input.value.trim(); });
+input.addEventListener("input", () => { sendBtn.disabled = !input.value.trim() && !pendingImages.length; });
 
 composer.onsubmit = (e) => {
   e.preventDefault();
   const text = input.value;
   input.value = "";
   sendBtn.disabled = true;
-  if (handleCommand(text)) return;
+  if (!pendingImages.length && handleCommand(text)) return;
   ask(text);
 };
 

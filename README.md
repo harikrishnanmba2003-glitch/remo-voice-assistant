@@ -30,6 +30,18 @@ Paste a link (or say "summarize example dot com") and Remo reads the page and
 sums it up out loud. Ask follow-up questions about it afterwards. Pages that need
 a login or JavaScript to show their text can't be read.
 
+### Read an image
+
+Click the picture button next to the message box, paste an image (Cmd+V), or drag
+one onto the window, then press send (you can add a note or just send it). Up to
+four images at a time. Remo reads the text in it out loud. Mention "table" or
+"formula" to have tables or maths read more carefully.
+
+This works with a model that can see images, such as `glm-ocr:bf16`
+(`OLLAMA_MODEL=glm-ocr:bf16` in `.env`). GLM-OCR is very good at reading text but
+weak at normal conversation; a chat model like `llama3.2` answers questions better
+but can't read images.
+
 ### Voice control
 
 Turn on **Hands-free conversation** in Settings (or say "hands free on") and Remo
